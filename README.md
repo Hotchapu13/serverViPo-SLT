@@ -88,3 +88,9 @@ The clean checkout starts at 8a7945c. Only the December gradient clipping, finit
 Two valid kernel-5 convolutions and two floor pools need 16 combined tokens. The previous 14-token filter left 105 train, 7 dev and 10 test sequences with zero valid attention keys. Keep the same loader IDs. Repeat the final projected spatial row once or twice before motion for these rows, leaving arrays on disk unchanged. Reject missing streams, invalid lengths and non-finite encoder inputs. The length tracker now uses integer floor division after each pooling layer.
 
 Four CPU tests passed with `python -m unittest discover -s tests -v`. They cover lengths 1–20 alone and paired with 43, finite forward and backward values, modality order, floor lengths and rejection of invalid attention inputs. Real GPU verification follows separately.
+
+### 2026-12-23 | Effective configuration and metrics
+
+The generic trainer now honors the configured Adam or AdamW optimizer and weight decay, seed and validation cadence. Its linear schedule counts optimizer updates. It reports the unscaled combined loss and separate translation and contrastive means. Partial accumulation groups use the actual divisor. A non-finite loss or gradient fails immediately. A single rank can compute local contrastive logits without an identity collective. The loader accepts an explicit annotation directory to avoid switching global preprocessing symlinks.
+
+For the paired How2Sign experiment use the dedicated monitored entry point described below. Preserve 17b's effective AdamW, weight decay 0.01, two warmup epochs, batch 4, accumulation 4 and validation every joint epoch. The historical YAML alone is insufficient to reproduce that run. The cached models are shared locally through an ignored data symlink.

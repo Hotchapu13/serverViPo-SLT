@@ -72,3 +72,6 @@ configs/how2sign_edm.yaml
 
 # Accidental package-install output
 =6.31.1
+
+# Local shared model cache symlink
+/data

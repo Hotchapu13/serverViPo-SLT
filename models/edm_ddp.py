@@ -376,7 +376,7 @@ class EDM(nn.Module):
         output_tokens = self.tokenizer(
             texts, 
             padding="longest", 
-            truncation=True, 
+            truncation=False,
             return_tensors="pt"
         ).to(joint_embeds.device)
 
@@ -388,12 +388,16 @@ class EDM(nn.Module):
             raise FloatingPointError("Non-finite encoder input")
 
         if self.training:
+            self.loss_terms = {}
             loss = 0
             if self.contrastive:
                 local_img, local_txt = self.prep_cont_tensors(visual_embeds, english_texts)
 
-                global_img = all_gather(local_img)
-                global_txt = all_gather(local_txt)
+                if torch.distributed.is_initialized() and torch.distributed.get_world_size() > 1:
+                    global_img = all_gather(local_img)
+                    global_txt = all_gather(local_txt)
+                else:
+                    global_img, global_txt = local_img, local_txt
 
                 if isinstance(global_img, (tuple, list)):
                     global_img = torch.cat(global_img, dim=0)
@@ -404,6 +408,7 @@ class EDM(nn.Module):
                 logits_per_text = torch.matmul(global_txt, global_img.t()) * logit_scale
 
                 loss = clip_loss(logits_per_text)
+                self.loss_terms["contrastive"] = loss.detach().clone()
 
             if not warmup or not self.contrastive:
                 outputs = self.llm(
@@ -412,7 +417,8 @@ class EDM(nn.Module):
                     decoder_attention_mask=output_tokens.attention_mask,
                     labels=targets,
                 )
-                loss += outputs.loss
+                self.loss_terms["ce"] = outputs.loss.detach()
+                loss = loss + outputs.loss
             
             return loss + self.ctc_weight * slr_loss
 

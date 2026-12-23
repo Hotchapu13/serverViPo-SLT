@@ -162,11 +162,13 @@ def setup_model_comps(arg, rank, world_size, data_loader, steps_info, is_main, W
     model = DDP(model, device_ids=[rank], find_unused_parameters=True)
     shutil.copy2(inspect.getfile(model_class), WORK_DIR_PATH)
     
-    optimizer = torch.optim.AdamW(
+    optimizer_class = {"adam": torch.optim.Adam, "adamw": torch.optim.AdamW}[
+        arg.optimizer_args["optimizer"].lower()]
+    optimizer = optimizer_class(
         model.parameters(),
         lr=arg.optimizer_args['base_lr']*world_size,
         eps=1e-8, 
-        weight_decay=0.01, 
+        weight_decay=arg.optimizer_args["weight_decay"],
         betas=(0.9, 0.98)
     )
 
@@ -183,9 +185,10 @@ def setup_model_comps(arg, rank, world_size, data_loader, steps_info, is_main, W
         scheduler = get_linear_schedule_with_warmup(
             optimizer=optimizer,
             num_warmup_steps=0,
-            num_training_steps=steps_info["train"],
+            num_training_steps=((len(data_loader["train"]) + arg.accumulate_grad_batches - 1)
+                                // arg.accumulate_grad_batches) * arg.num_epoch,
         )
-        if is_main: main_logger("Using cosine learning rate scheduler.")
+        if is_main: main_logger("Using linear learning rate scheduler.")
 
     return model, optimizer, scheduler
 
@@ -197,8 +200,8 @@ def main(rank, world_size, arg, WORK_DIR_PATH):
     global main_logger
     global pred_logger
 
-    torch.manual_seed(42)
-    np.random.seed(42)
+    torch.manual_seed(arg.random_seed)
+    np.random.seed(arg.random_seed)
 
     is_main = rank == 0
     setup(rank, world_size)
@@ -217,13 +220,16 @@ def main(rank, world_size, arg, WORK_DIR_PATH):
     test_loader = data_loader["test"]
 
     warmup, patience = False, arg.patience
-    least_loss, best_b4 = 1000, 0
+    if arg.validation_interval < 1:
+        raise ValueError("validation_interval must be positive")
+    least_loss, best_b4 = float("inf"), -float("inf")
     sampler = sampler["train"]
     dist.barrier()
     for epoch in range(arg.num_epoch + arg.num_warmup_epochs):
         sampler.set_epoch(epoch)
 
         total_loss = 0.0
+        terms = {}
         start_time = time.time()
         if epoch < arg.num_warmup_epochs and not warmup:
             warmup = True
@@ -255,35 +261,28 @@ def main(rank, world_size, arg, WORK_DIR_PATH):
             )
 
             if not torch.isfinite(loss):
-                if is_main:
-                    sp_max = int(sp_lengths.max()) if sp_lengths is not None else None
-                    mo_max = int(mo_lengths.max()) if mo_lengths is not None else None
-                    main_logger(f"WARNING: non-finite loss at epoch {epoch} iteration {i}; "
-                                f"batch skipped (sp_max={sp_max}, mo_max={mo_max})")
-                optimizer.zero_grad()
-                continue
-            loss = loss / arg.accumulate_grad_batches
+                raise FloatingPointError(f"Non-finite loss at epoch {epoch}, batch {i}")
             total_loss += loss.item()
-
-            loss.backward()
-
-            # update only every arg.accumulate_grad_batches iterations
-            if ((i + 1) % arg.accumulate_grad_batches == 0) or (i == len(train_loader) - 1):
-                grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-                if torch.isfinite(grad_norm):
-                    optimizer.step()
-                elif is_main:
-                    main_logger(f"WARNING: non-finite gradient norm at epoch {epoch} iteration {i}; step skipped")
+            for name, value in model.module.loss_terms.items():
+                terms[name] = terms.get(name, 0.) + value.item()
+            accumulation = arg.accumulate_grad_batches
+            group_size = min(accumulation, len(train_loader) - (i // accumulation) * accumulation)
+            (loss / group_size).backward()
+            if (i + 1) % accumulation == 0 or i + 1 == len(train_loader):
+                grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1., error_if_nonfinite=True)
+                optimizer.step()
                 optimizer.zero_grad()
-                
+
                 if not arg.score_dependent_scheduler and not warmup:
                     scheduler.step()
 
         if is_main: 
             main_logger(f"Epoch {(epoch + 1)-arg.num_warmup_epochs} - Loss: {total_loss / len(train_loader):.4f}")
 
+            main_logger({k: v / len(train_loader) for k, v in terms.items()})
         scores = None
-        if not warmup:
+        joint_epoch = epoch + 1 - arg.num_warmup_epochs
+        if not warmup and (joint_epoch % arg.validation_interval == 0 or joint_epoch == arg.num_epoch):
             gen_strings, ref_strings = [], []
             model.eval()
             # for i, batch in enumerate(tqdm(val_loader, desc="Validation", ncols=100)):
@@ -324,7 +323,8 @@ def main(rank, world_size, arg, WORK_DIR_PATH):
                     best_b4 = scores['BLEU-4']
                     patience = arg.patience
                     if is_main: main_logger(f"New best model found at epoch {epoch + 1} with BLEU-4 {best_b4:.4f}. Saving model...")
-                    torch.save(model.state_dict(), WORK_DIR_PATH + '/best_model.pt')
+                    if is_main:
+                        torch.save(model.state_dict(), WORK_DIR_PATH + '/best_model.pt')
                 elif epoch > arg.num_warmup_epochs + arg.epochs_before_lr_decay:
                     patience -= 1
                     if patience <= 0:
@@ -339,7 +339,8 @@ def main(rank, world_size, arg, WORK_DIR_PATH):
                     least_loss = total_loss/len(train_loader)
                     patience = arg.patience
                     if is_main: main_logger(f"New best model found at epoch {epoch + 1} with loss {least_loss:.4f}. Saving model...")
-                    torch.save(model.state_dict(), WORK_DIR_PATH + '/best_model.pt')
+                    if is_main:
+                        torch.save(model.state_dict(), WORK_DIR_PATH + '/best_model.pt')
                 elif epoch > arg.num_warmup_epochs + arg.epochs_before_lr_decay:
                     patience -= 1
                     if patience <= 0:
@@ -359,6 +360,7 @@ def main(rank, world_size, arg, WORK_DIR_PATH):
     # Final evaluation on the held-out test split ==============================
     if is_main:
         main_logger("=" * 20 + " TESTING " + "=" * 20)
+    dist.barrier()
     best_path = WORK_DIR_PATH + '/best_model.pt'
     if os.path.exists(best_path):
         if is_main: main_logger("Loading best_model.pt for final test evaluation.")

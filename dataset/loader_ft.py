@@ -12,7 +12,7 @@ class PrecomputedFeatureDataset(Dataset):
         feature_dir, sp_dir, pose_dir, mo_dir,
         dataset="phoenix2014-T", mode="train",
         include_sp=True, include_pose=True, include_mo=True,
-        logger=None, strict=None
+        logger=None, strict=None, annotation_dir=None
     ):
         self.dataset = dataset
         self.feature_dir = feature_dir
@@ -38,7 +38,7 @@ class PrecomputedFeatureDataset(Dataset):
         self.strict = dataset.lower() == "how2sign" if strict is None else strict
         if dataset.lower() == "how2sign" and self.include_pose:
             raise ValueError("How2Sign pose conversion is not supported; disable include_pose.")
-        self.anno_path = f"./preprocess/{dataset}/{mode}_info_ml.npy"
+        self.anno_path = os.path.join(annotation_dir or f"./preprocess/{dataset}", f"{mode}_info_ml.npy")
         annots = np.load(self.anno_path, allow_pickle=True).item()
         # The annotation manifest defines the intended samples; no frame sentinels.
         self.files = [record["fileid"] for key, record in annots.items()
