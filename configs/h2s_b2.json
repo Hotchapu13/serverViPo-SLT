@@ -1,0 +1,68 @@
+{
+  "seed": 42,
+  "sampler_seed": 0,
+  "accumulate": 2,
+  "workers": 8,
+  "warmup": 25,
+  "epochs": 5,
+  "optimizer": {
+    "lr": 0.0002,
+    "weight_decay": 0.01,
+    "eps": 1e-08,
+    "betas": [
+      0.9,
+      0.98
+    ],
+    "patience": 5,
+    "factor": 0.2
+  },
+  "model": {
+    "dataset": "How2Sign",
+    "include_sp": true,
+    "include_mo": true,
+    "include_pose": false,
+    "sp_hidden_size": 2048,
+    "mo_hidden_size": 1024,
+    "pose_hidden_size": 512,
+    "llm": "bigscience/mt0-xl",
+    "llm_args": {
+      "apply_lora": true,
+      "lora_r": 16,
+      "lora_alpha": 32,
+      "lora_dropout": 0.1,
+      "llm_hidden_size": 768,
+      "max_txt_len": 128,
+      "tuning_mode": "lora",
+      "prompt": "Translate the given sentence into"
+    },
+    "contrastive": true,
+    "include_ctc": false,
+    "temporal_args": {
+      "num_layers": 4,
+      "num_heads": 4
+    },
+    "dataset_info": {
+      "language": "English"
+    },
+    "llm_precision": "bf16",
+    "gradient_checkpointing": true
+  },
+  "probe_every": 300,
+  "log_every": 50,
+  "window": 64,
+  "batch_limits": [
+    [
+      1024,
+      2
+    ],
+    [
+      512,
+      4
+    ],
+    [
+      0,
+      8
+    ]
+  ],
+  "revision": "7332741e6029c63e0226c0b5e81820941414c7fd"
+}

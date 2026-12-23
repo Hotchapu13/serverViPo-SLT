@@ -122,3 +122,17 @@ export HF_HUB_OFFLINE=1 USE_TF=0 OMP_NUM_THREADS=2
 **Local controls.** From `~/Ahhh/serverViPo-SLT`, use `bash scripts/b1.sh status`. Watch `tail -F ../data/how2sign_evaluation/B1-20261223/events.jsonl`. The launch command is `bash scripts/b1.sh start`. Use `bash scripts/b1.sh pause` to request a checkpoint at the next update. After reviewing the stop and clearing the manual PAUSE flag if set, run `bash scripts/b1.sh resume`. A crash may lose work after the last saved update. Resume verifies source, configuration, environment and inventory identity. The transient user service is independent of the launching terminal and may end on server restart or shutdown of the user manager. Review the console log in `../data/how2sign_evaluation/B1-20261223.log` before restarting.
 
 **Launch correction.** The service manager rejected the first log path because it contained a parent-directory component. Resolve both parent directories before launch while preserving the virtual environment interpreter symlink. No model or step had started.
+
+## 23 December 2026 — B1 closed and B2 GPU checks
+
+B1 paused at the planned fifth joint epoch. All 12,586 optimizer updates succeeded. The best dev BLEU-4 was 0.71247 against 0.7171 for December 17b at that point. The model repeated a four-word sequence at least three times on 525 of 1,717 dev outputs. The numerical correction worked in this window. Translation quality still needs work. Preserve B1 and start B2 separately.
+
+B2 masks both sides of contrastive pooling before normalization. In B1 the learned pad embedding contributed to the text mean, especially when a short target shared a batch with a long one. The B2 training class inherits the B1 temporal fixes. Its visual input to pooling has already been sliced to valid lengths and zero padded. It excludes all-zero rows and uses the tokenizer attention mask for text. Targets stay out of the encoder prompt.
+
+Run the hardware check from this directory with the ViPo Python environment, offline caches and PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True. Use a fresh output directory for each attempt.
+
+```bash
+../ViPo-SLT/vipo/bin/python -B b2_model.py ../data/how2sign_evaluation/C2-20261223
+```
+
+The first check C2a fit the longest pair at 13.90 GiB peak allocated. We then grouped microbatches into updates of 16 examples, with one update of 17 to retain the odd tail. The final C2 check passed with peak training allocation 14.14 GiB on the 16 GB card. It checked masked text invariance, one warmup step, joint steps on short inputs, dropout replay after restoring AdamW and RNG state, the longest visual and text inputs per size tier and beam-5 decoding on two long dev inputs. See private C2 checks.json and passed.json. These checks establish feasibility on the sampled inputs. They do not guarantee that every mixed batch will fit. Historical Transformers warnings about loading mT5 through T5 and an unspecified prompt truncation length remain.
