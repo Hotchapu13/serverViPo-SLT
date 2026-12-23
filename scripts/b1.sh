@@ -3,7 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$(pwd)
-ev="$root/../data/how2sign_evaluation"
+ev="$(cd ../data/how2sign_evaluation && pwd)"
+python="$(cd ../ViPo-SLT/vipo/bin && pwd)/python"
 out="$ev/B1-20261223"
 flags=()
 case "${1:-status}" in
@@ -20,5 +21,5 @@ systemd-run --user --collect --unit=h2s-b1 --working-directory="$root" \
   --property="StandardOutput=append:$ev/B1-20261223.log" --property=StandardError=inherit \
   --setenv=CUDA_VISIBLE_DEVICES=0 --setenv=OMP_NUM_THREADS=2 --setenv=USE_TF=0 \
   --setenv=HF_HUB_OFFLINE=1 --setenv=TRANSFORMERS_OFFLINE=1 --setenv=TOKENIZERS_PARALLELISM=false \
-  "$root/../ViPo-SLT/vipo/bin/python" -B -u train_how2sign.py \
+  "$python" -B -u train_how2sign.py \
   --gate "$ev/C1-20261223" --output "$out" "${flags[@]}"
