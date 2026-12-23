@@ -22,4 +22,4 @@ systemd-run --user --collect --unit=h2s-b2 --working-directory="$root" \
   --setenv=PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True --setenv=CUDA_VISIBLE_DEVICES=0 --setenv=OMP_NUM_THREADS=2 --setenv=USE_TF=0 \
   --setenv=HF_HUB_OFFLINE=1 --setenv=TRANSFORMERS_OFFLINE=1 --setenv=TOKENIZERS_PARALLELISM=false \
   "$python" -B -u train_b2.py \
-  --gate "$ev/C2-20261223" --output "$out" "${flags[@]}"
+  --gate "$ev/C2-50-20261223" --output "$out" "${flags[@]}"

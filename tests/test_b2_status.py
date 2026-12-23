@@ -26,3 +26,17 @@ class StatusTests(unittest.TestCase):
                 self.assertIn("BLEU-4 0.8200", text.getvalue())
                 if event == "validating":
                     self.assertIn("602/1717", text.getvalue())
+
+    def test_eta_follows_extended_schedule(self):
+        now = datetime.now(timezone.utc).isoformat()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder/"config.json").write_text(json.dumps({"config": {"warmup": 50}}))
+            steps = [dict(time=now, event="training", phase="warmup", epoch=26,
+                          joint=0, epoch_updates=i, per_epoch=1798, updates=44950+i,
+                          loss=1., grad_max=1., peak_gib=9., skipped=0) for i in range(1, 5)]
+            (folder/"events.jsonl").write_text("".join(json.dumps(e)+"\n" for e in steps))
+            with redirect_stdout(StringIO()) as text:
+                report(folder)
+            self.assertIn("warmup epoch 26/50", text.getvalue())
+            self.assertIn("epoch 30 finish", text.getvalue())

@@ -21,6 +21,8 @@ def report(folder):
     if not events:
         print("Waiting for the first event")
         return
+    config = folder / "config.json"
+    warmup = json.loads(config.read_text())["config"]["warmup"] if config.exists() else None
     latest = events[-1]
     age = datetime.now().astimezone() - timestamp(latest)
     print(f"Latest event {latest['event']} at {timestamp(latest):%d %b %H:%M:%S %Z} ({age.total_seconds()/60:.1f} min ago)")
@@ -47,13 +49,14 @@ def report(folder):
     if not steps:
         return
     e = steps[-1]
-    print(f"{e['phase']} epoch {e['joint'] or e['epoch']}  updates {e['epoch_updates']}/{e['per_epoch']}  "
+    target = f"/{warmup}" if warmup and not e["joint"] else ""
+    print(f"{e['phase']} epoch {e['joint'] or e['epoch']}{target}  updates {e['epoch_updates']}/{e['per_epoch']}  "
           f"total {e['updates']}  loss {e['loss']:.4f}  grad max {e['grad_max']:.2f}  "
           f"peak {e['peak_gib']:.2f} GiB  skipped {e['skipped']}")
-    if e["phase"] == "warmup" and len(steps) >= 4:
+    if e["phase"] == "warmup" and warmup and len(steps) >= 4:
         first = steps[max(0, len(steps)-100)]
         seconds = (timestamp(e)-timestamp(first)).total_seconds()/(e["updates"]-first["updates"])
-        milestone = min(25, ((e["epoch"]-1)//5+1)*5)
+        milestone = min(warmup, ((e["epoch"]-1)//5+1)*5)
         remaining = milestone*e["per_epoch"] - e["updates"]
         eta = timestamp(e) + timedelta(seconds=remaining*seconds)
         if remaining > 0:

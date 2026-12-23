@@ -3,7 +3,7 @@
   "sampler_seed": 0,
   "accumulate": 2,
   "workers": 8,
-  "warmup": 25,
+  "warmup": 50,
   "epochs": 5,
   "optimizer": {
     "lr": 0.0002,
