@@ -94,3 +94,17 @@ Four CPU tests passed with `python -m unittest discover -s tests -v`. They cover
 The generic trainer now honors the configured Adam or AdamW optimizer and weight decay, seed and validation cadence. Its linear schedule counts optimizer updates. It reports the unscaled combined loss and separate translation and contrastive means. Partial accumulation groups use the actual divisor. A non-finite loss or gradient fails immediately. A single rank can compute local contrastive logits without an identity collective. The loader accepts an explicit annotation directory to avoid switching global preprocessing symlinks.
 
 For the paired How2Sign experiment use the dedicated monitored entry point described below. Preserve 17b's effective AdamW, weight decay 0.01, two warmup epochs, batch 4, accumulation 4 and validation every joint epoch. The historical YAML alone is insufficient to reproduce that run. The cached models are shared locally through an ignored data symlink.
+
+### 2026-12-23 | C1 • numerical acceptance test passed
+
+C1 used the actual training features with mT0-large, rank 16, BF16, batch 4 and accumulation 4 on one GPU. It replayed the December sampler's first 96 presentations during warmup. Update 6 (historical failure at zero-based iteration 23) produced a finite pre-clip norm of 1.96117. The following seven joint updates included all 105 previously problematic train IDs. All 13 scheduled updates completed with zero non-finite losses or gradient norms. Pre-clip norms reached 118.77 on the short-input stress test. Retain norm clipping at 1.0. The additional replay check saved update 7, rebuilt the model, restored the optimizer, scheduler and random states, and reproduced the next diagnostic loss components and gradient norm within relative tolerance 0.0001. Peak allocated memory was 3.05 GiB on these short groups. Long production groups may need substantially more.
+
+The run records are under `../data/how2sign_evaluation/C1-20261223`. The warnings about the mT5/T5 model class and prompt truncation come from the inherited stack. Keep the same backend for this comparison. C1 does not measure translation accuracy. Start B1 from the original pretrained model, never from the stress-test weights.
+
+Reproduce into a fresh directory on the same machine with the pinned local model cache and the existing virtual environment.
+
+```sh
+cd ~/Ahhh/serverViPo-SLT
+export HF_HUB_OFFLINE=1 USE_TF=0 OMP_NUM_THREADS=2
+../ViPo-SLT/vipo/bin/python -c "from how2sign_run import *; check(Path('../data'),Path('../data/how2sign_evaluation/C1-repeat'),json.loads(Path('configs/h2s_corrected.json').read_text()))"
+```
