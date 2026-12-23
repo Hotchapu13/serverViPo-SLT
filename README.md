@@ -76,3 +76,9 @@ python test.py --work-dir ./work_dir/p14t --config ./work_dir/p14t/baseline_edm.
 NOTE:
 
 - Make sure to pass the correct config file; the file from the experiment directory.
+
+## How2Sign experiment log
+
+### 2026-12-23 | Restore the December training code
+
+The clean checkout starts at 8a7945c. Only the December gradient clipping, finite loss and gradient checks and logit scale cap were missing from the active training path. Restored those changes and compared main.py, models/edm_ddp.py, modules/ff.py, dataset/loader_ft.py and utils/evaluate.py byte for byte with the original installation. The old installation and run folders remain intact. These guards reproduce the December behaviour. The temporal length correction follows separately.

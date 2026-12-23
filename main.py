@@ -254,6 +254,14 @@ def main(rank, world_size, arg, WORK_DIR_PATH):
                 glosses, texts, english_texts, warmup=warmup
             )
 
+            if not torch.isfinite(loss):
+                if is_main:
+                    sp_max = int(sp_lengths.max()) if sp_lengths is not None else None
+                    mo_max = int(mo_lengths.max()) if mo_lengths is not None else None
+                    main_logger(f"WARNING: non-finite loss at epoch {epoch} iteration {i}; "
+                                f"batch skipped (sp_max={sp_max}, mo_max={mo_max})")
+                optimizer.zero_grad()
+                continue
             loss = loss / arg.accumulate_grad_batches
             total_loss += loss.item()
 
@@ -261,7 +269,11 @@ def main(rank, world_size, arg, WORK_DIR_PATH):
 
             # update only every arg.accumulate_grad_batches iterations
             if ((i + 1) % arg.accumulate_grad_batches == 0) or (i == len(train_loader) - 1):
-                optimizer.step()
+                grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                if torch.isfinite(grad_norm):
+                    optimizer.step()
+                elif is_main:
+                    main_logger(f"WARNING: non-finite gradient norm at epoch {epoch} iteration {i}; step skipped")
                 optimizer.zero_grad()
                 
                 if not arg.score_dependent_scheduler and not warmup:

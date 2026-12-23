@@ -407,7 +407,7 @@ class EDM(nn.Module):
                 if isinstance(global_txt, (tuple, list)):
                     global_txt = torch.cat(global_txt, dim=0)
 
-                logit_scale = self.logit_scale.exp()
+                logit_scale = self.logit_scale.clamp(max=4.605).exp()
                 logits_per_text = torch.matmul(global_txt, global_img.t()) * logit_scale
 
                 loss = clip_loss(logits_per_text)
