@@ -12,7 +12,7 @@ case "${1:-status}" in
   resume) [[ -f "$out/last.pt" && ! -e "$out/PAUSE" ]] || { echo "No checkpoint or PAUSE still present"; exit 1; }
           flags+=(--resume) ;;
   status) systemctl --user is-active h2s-b2 || true
-          tail -n 3 "$out/events.jsonl"
+          "$python" -B scripts/b2_status.py "$out"
           exit ;;
   pause) touch "$out/PAUSE"; exit ;;
   *) echo "Usage: bash scripts/b2.sh start|status|pause|resume"; exit 1 ;;
