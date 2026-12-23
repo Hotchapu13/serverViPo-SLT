@@ -136,3 +136,23 @@ Run the hardware check from this directory with the ViPo Python environment, off
 ```
 
 The first check C2a fit the longest pair at 13.90 GiB peak allocated. We then grouped microbatches into updates of 16 examples, with one update of 17 to retain the odd tail. The final C2 check passed with peak training allocation 14.14 GiB on the 16 GB card. It checked masked text invariance, one warmup step, joint steps on short inputs, dropout replay after restoring AdamW and RNG state, the longest visual and text inputs per size tier and beam-5 decoding on two long dev inputs. See private C2 checks.json and passed.json. These checks establish feasibility on the sampled inputs. They do not guarantee that every mixed batch will fit. Historical Transformers warnings about loading mT5 through T5 and an unspecified prompt truncation length remain.
+
+### B2 training and review rules
+
+B2 tests whether a stronger configuration learns from the signs and improves dev translation. This combines changes, so it cannot isolate the effect of XL, masking or warmup alone. Use the frozen v1 features. Keep CTC and pose off. Use mT0-XL BF16 with gradient checkpointing, q/v LoRA rank 16 and alpha 32, AdamW at 0.0002, gradient norm limit 1 and eight persistent loader workers with pinned memory and two prefetched batches each. Shuffle each epoch and group nearby lengths within windows of 64. Use at most 8 examples below 512 combined rows, 4 from 512 and 2 from 1,024. Weight each microbatch loss by its share of the update. The number of contrastive negatives varies, so compare retrieval ahead of raw loss. All 30 epoch schedules covered each of the 28,769 active IDs once in an offline check.
+
+The first 25 epochs train visual alignment with the language model frozen. The 44,950 updates approximate the PHOENIX 50-epoch warmup budget of 44,350 updates. This is a starting hypothesis. At initialization and each epoch use 512 fixed dev examples in groups of four. Compare mixed groups with near-equal video lengths, where duration is less useful for guessing. The alignment score averages both retrieval directions on similar lengths. Chance is 25%. Review every five epochs. Pause if the last three epochs average at most 25%, or from epoch 10 if below 30% or more than seven percentage points below the earlier peak. No automatic extension to 50 epochs. If healthy, start translation from epoch 25 with LoRA unfrozen and contrastive loss retained.
+
+Record wrong-video CE minus matched CE on 96 dev examples every 300 joint-phase updates and at epoch end. A positive gain favors the correct video. Each joint epoch check 24 beam-5 outputs. Pause for at least 20 empty outputs or at most two unique outputs. Also pause if three consecutive gains are nonpositive and repetition reaches 80% or joint epoch 3 has been reached. Decode all 1,717 dev examples at joint epochs 1, 3 and 5. Pause if best BLEU-4 at joint epoch 3 is below 0.4986. End at joint 5 for review against B1 (0.71247) and 17b (0.7171). Also inspect repetition, diversity and gain. These are operational thresholds. No test scoring or automatic continuation beyond five joint epochs.
+
+From this directory use the following controls.
+
+```bash
+bash scripts/b2.sh status
+out=../data/how2sign_evaluation/B2-20261223
+tail -F "$out/events.jsonl"
+# Request a checkpoint and pause only if needed
+bash scripts/b2.sh pause
+```
+
+Check after 10 minutes, at warmup epochs 5, 10, 15, 20 and 25, then after each joint epoch. Look at status.json, iterations.md, retrieval-*.json, probe-*.json, beam-*.json and dev-*.json. Logs use UTC. The console log sits next to the run directory with a .log extension. Numerical failures stop training. Free space below 54 GiB triggers review to preserve 50 GiB. PAUSE takes effect after a training update and may wait through evaluation. Save last.pt after update 6, every 300 updates and at epoch boundaries. best_alignment.pt and best_translation.pt store learned weights, buffers and restart state. The frozen XL cache is still required. After diagnosis, clear the PAUSE marker if present and use bash scripts/b2.sh resume. Only start a fresh run with bash scripts/b2.sh start. Shutdown of the user service manager or a reboot can interrupt this transient service.
