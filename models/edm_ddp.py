@@ -2,7 +2,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from modules.tconv import TemporalConv
-from modules.ff import IMTM_CMTM
+from modules.ff import IMTM_CMTM, pad_visual_parts
 from modules.pose_encoder.model import PoseEncoder
 from torch.distributed.nn.functional import all_gather
 from utils.helpers import clip_loss
@@ -292,7 +292,7 @@ class EDM(nn.Module):
                 if self.include_mo:
                     parts.append(mo_features[i, :mo_lengths[i]])
 
-            vis_tokens = torch.cat(parts, dim=0)
+            vis_tokens = pad_visual_parts(parts, self.temporal_encoder.temporal_conv.minimum)
             joint_visual.append(vis_tokens)
             visual_lengths.append(vis_tokens.size(0))  # store actual length
 
@@ -384,15 +384,8 @@ class EDM(nn.Module):
             output_tokens.input_ids == self.tokenizer.pad_token_id, -100
         )
 
-        if torch.isnan(visual_embeds).any():
-            # replace nan with zeros
-            for i in range(visual_embeds.size(0)):
-                if torch.isnan(visual_embeds[i]).any():
-                    visual_embeds[i] = torch.where(
-                        torch.isnan(visual_embeds[i]), 
-                        torch.zeros_like(visual_embeds[i]), 
-                        visual_embeds[i]
-                    )
+        if not torch.isfinite(joint_embeds).all():
+            raise FloatingPointError("Non-finite encoder input")
 
         if self.training:
             loss = 0

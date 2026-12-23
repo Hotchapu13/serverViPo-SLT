@@ -27,6 +27,17 @@ class PositionalEncoding(nn.Module):
         # x: (T, B, C)
         return x + self.pe[:x.size(0)].unsqueeze(1)
 
+def pad_visual_parts(parts, minimum):
+    """Extend only the last spatial frame, before the motion stream."""
+    if not parts or any(len(x) == 0 for x in parts):
+        raise ValueError("Every enabled visual stream requires a real token")
+    extra = minimum - sum(len(x) for x in parts)
+    if extra <= 0:
+        return torch.cat(parts, dim=0)
+    first, *rest = parts
+    return torch.cat([first, first[-1:].expand(extra, -1), *rest], dim=0)
+
+
 class TemporalConv(nn.Module):
     def __init__(self, input_size, hidden_size, conv_type=2, use_bn=False, num_classes=-1, padding="none"):
         super(TemporalConv, self).__init__()
@@ -47,6 +58,14 @@ class TemporalConv(nn.Module):
         elif self.conv_type == -2:
             self.kernel_size = ['K5', "P2", 'K5', "P2"]
 
+        self.minimum = 1
+        for layer in reversed(self.kernel_size):
+            size = int(layer[1:])
+            if layer.startswith("P"):
+                self.minimum *= size
+            else:
+                self.minimum += size - 1
+
         modules = []
         for layer_idx, ks in enumerate(self.kernel_size):
             input_sz = self.input_size if layer_idx == 0 or self.conv_type == 6 and layer_idx == 1 or self.conv_type == 7 and layer_idx == 1 or self.conv_type == 8 and layer_idx == 2 else self.hidden_size
@@ -64,17 +83,20 @@ class TemporalConv(nn.Module):
             self.fc = nn.Linear(self.hidden_size, self.num_classes)
 
     def update_lgt(self, lgt):
-        feat_len = copy.deepcopy(lgt)
+        feat_len = lgt.long().clone()
         for ks in self.kernel_size:
             if ks[0] == 'P':
-                feat_len = torch.div(feat_len, 2)
+                feat_len = torch.div(feat_len, int(ks[1:]), rounding_mode="floor")
             else:
                 feat_len -= int(ks[1]) - 1
         return feat_len
 
     def forward(self, frame_feat, lgt):
-        visual_feat = self.temporal_conv(frame_feat)
+        if (lgt.ndim != 1 or lgt.numel() != frame_feat.size(0)
+                or (lgt < self.minimum).any() or (lgt > frame_feat.size(2)).any()):
+            raise ValueError(f"Invalid temporal lengths {lgt.tolist()}, minimum {self.minimum}")
         lgt = self.update_lgt(lgt)
+        visual_feat = self.temporal_conv(frame_feat)
         logits = None if self.num_classes == -1 \
             else self.fc(visual_feat.transpose(1, 2)).transpose(1, 2)
         return {
@@ -169,7 +191,9 @@ class IMTM_CMTM(nn.Module):
 
         # PositionalEncoding expects (T, B, C); x is (B, T, C).
         x = self.pos_enc(x.permute(1, 0, 2)).permute(1, 0, 2)
-        mask = self.create_mask(lgt.tolist(), device=x.device)
+        if (lgt < 1).any() or (lgt > x.size(1)).any():
+            raise ValueError("Invalid attention lengths")
+        mask = torch.arange(x.size(1), device=x.device)[None, :] < lgt.to(x.device)[:, None]
         x = self.attn(x, key_padding_mask=~mask) + out["visual_feat"].permute(1, 0, 2)
 
         return {
