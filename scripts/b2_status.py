@@ -27,7 +27,18 @@ def report(folder):
     age = datetime.now().astimezone() - timestamp(latest)
     print(f"Latest event {latest['event']} at {timestamp(latest):%d %b %H:%M:%S %Z} ({age.total_seconds()/60:.1f} min ago)")
     if latest["event"] == "validating":
-        print(f"Dev translations {latest['decoded']}/{latest['total']}")
+        decoder = latest.get("decoder", "original")
+        print(f"Dev translations {latest['decoded']}/{latest['total']} ({decoder}, joint {latest.get('joint', '?')})")
+        times = [e for e in events if e["event"] == "validating"
+                 and e.get("joint") == latest.get("joint") and e.get("decoder") == latest.get("decoder")]
+        first = times[-5:][0]
+        done = latest["decoded"] - first["decoded"]
+        if done >= 50:
+            eta = timestamp(latest)+(timestamp(latest)-timestamp(first))*((latest["total"]-latest["decoded"])/done)
+            print(f"Estimated end of this decoding pass {eta:%d %b %H:%M %Z}")
+    for event in [e for e in events if e["event"] == "comparison"][-3:]:
+        print(f"Joint {event['joint']} full dev BLEU-4   original {event['original']['BLEU-4']:.4f}"
+              f"   block4 {event['block4']['BLEU-4']:.4f}")
     for key in ("reason", "error"):
         if key in latest:
             print(latest[key])
@@ -43,6 +54,8 @@ def report(folder):
         return
     if age > timedelta(minutes=10):
         print("No new events for ten minutes. Check service and console log.")
+        return
+    if latest["event"] in ("validating", "comparison", "loading", "restore_check"):
         return
     start = max((i for i, e in enumerate(events) if e["event"] in ("start", "resume")), default=0)
     steps = [e for e in events[start:] if e["event"] == "training"]
