@@ -49,6 +49,8 @@ def report(folder):
             line += f"  joint {e['joint']}  gain {e['probe']['gain']:+.4f}  beam sample repeats {e['beam']['repeat_rate']:.1%}"
         if e["dev"]:
             line += f"  full BLEU-4 {e['dev']['BLEU-4']:.4f}  repeats {e['dev']['repeat_rate']:.1%}"
+        if "bad_reviews" in e:
+            line += f"  LR {e['lr']:.8f}  reviews without scheduler improvement {e['bad_reviews']}"
         print(line)
     if latest["event"] in ("review", "failed", "complete"):
         return
@@ -64,7 +66,7 @@ def report(folder):
     e = steps[-1]
     target = f"/{warmup}" if warmup and not e["joint"] else ""
     print(f"{e['phase']} epoch {e['joint'] or e['epoch']}{target}  updates {e['epoch_updates']}/{e['per_epoch']}  "
-          f"total {e['updates']}  loss {e['loss']:.4f}  grad max {e['grad_max']:.2f}  "
+          f"total {e['updates']}  LR {e.get('lr', 'unknown')}  loss {e['loss']:.4f}  grad max {e['grad_max']:.2f}  "
           f"peak {e['peak_gib']:.2f} GiB  skipped {e['skipped']}")
     if e["phase"] == "warmup" and warmup and len(steps) >= 4:
         first = steps[max(0, len(steps)-100)]

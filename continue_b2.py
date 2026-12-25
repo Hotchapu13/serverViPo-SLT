@@ -23,7 +23,6 @@ FULL_DEV = (7, 10)
 JOINT10_SHA = "2dd915256ec5883dfe4cff666d5ff6a6f110ae48e316efe8700372595fe48162"
 JOINT10_TRAINER_SHA = "3f71e93ad7ee8c0c7f76e9710fb82ad1a5a2478b599620d2651bb5f3c67bb343"
 REVIEW_INTERVAL = 3
-PLATEAU_CHECKS = 3
 
 
 def identities(root, from_ten=False):
@@ -39,7 +38,7 @@ def identities(root, from_ten=False):
         # Check every other runtime hash and setting against the current environment.
         parent = dict(run, sources={**run["sources"], "continue_b2.py": JOINT10_TRAINER_SHA})
         run = dict(run, config=dict(cfg, epochs=None), parent_checkpoint=JOINT10_SHA,
-                   full_dev=dict(first=12, interval=REVIEW_INTERVAL), plateau_checks=PLATEAU_CHECKS)
+                   full_dev=dict(first=12, interval=REVIEW_INTERVAL), stop_on="learning_rate_decay")
     return parent, run
 
 
@@ -49,15 +48,14 @@ def full_validation(joint, from_ten):
     return joint in FULL_DEV
 
 
-def plateau_reason(state, result, ce):
-    # Count a review as stale only if none of the three validation signals improves.
-    current = [result["original"]["BLEU-4"], result["block4"]["BLEU-4"], -ce]
-    best = state["review_best"]
-    improved = any(x > y for x, y in zip(current, best))
-    state["review_best"] = [max(x, y) for x, y in zip(current, best)]
-    state["stale"] = 0 if improved else state["stale"] + 1
-    if state["stale"] >= PLATEAU_CHECKS:
-        return "Three full reviews without improvement in either BLEU-4 or matched dev CE."
+def step_scheduler(scheduler, bleu4):
+    """Report an actual rate change, leaving plateau detection to PyTorch."""
+    optimizer = scheduler.optimizer
+    before = optimizer.param_groups[0]["lr"]
+    scheduler.step(bleu4)
+    after = optimizer.param_groups[0]["lr"]
+    if after < before:
+        return f"Learning rate decayed from {before:.8f} to {after:.8f}. Saved before any lower-rate update."
     return None
 
 
@@ -74,8 +72,7 @@ def import_joint_ten(out, parent, run, model, optimizer, scheduler):
         anchor = next(e for e in map(json.loads, log) if e["event"] == "epoch" and e["joint"] == 10)
     if anchor["updates"] != state["updates"] or anchor["dev"]["BLEU-4"] != state["best"]:
         raise ValueError("Joint 10 metrics and checkpoint disagree")
-    state.update(identity=run, stale=0, review_best=[
-        state["best"], anchor["block4"]["BLEU-4"], -anchor["probe"]["dev_ce"]])
+    state.update(identity=run)
     save(out/"last.pt", model, optimizer, scheduler, state)
     record(out, "### Joint 10 restored at update 107880. Continue from joint 11. "
            "Run both dev decoders every third joint epoch starting at 12.")
@@ -235,12 +232,12 @@ def train(out, resume, from_ten=False):
         if full_validation(joint, from_ten):
             result = compare(model, dev, out, joint, digest(latest))
             scores, alternative = result["original"], result["block4"]
-            if from_ten:
-                reason = reason or plateau_reason(state, result, metrics["dev_ce"])
-            elif joint == 7:
+            if joint == 7:
                 reason = reason or milestone_reason(state["baseline"], result,
                                                      PARENT_DEV_CE, metrics["dev_ce"])
-            scheduler.step(scores["BLEU-4"])
+            decay = step_scheduler(scheduler, scores["BLEU-4"])
+            if from_ten and decay:
+                reason = f"{decay} {reason}" if reason else decay
             if scores["BLEU-4"] > state["best"]:
                 state["best"] = scores["BLEU-4"]
                 better = True
@@ -255,7 +252,8 @@ def train(out, resume, from_ten=False):
         decision = reason or ("Review before extending" if joint == TARGET else "Continue")
         summary = dict(epoch=epoch, joint=joint, updates=state["updates"], train=means, **retrieval,
                        probe=metrics, beam=beam, dev=scores, block4=alternative,
-                       best_bleu4=state["best"], stale_checks=state.get("stale", 0), decision=decision)
+                       best_bleu4=state["best"], lr=optimizer.param_groups[0]["lr"],
+                       bad_reviews=scheduler.num_bad_epochs, decision=decision)
         emit(out, "epoch", **summary)
         record(out, f"### Joint epoch {joint} — {decision}\n\n" + json.dumps(summary))
         if reason:
@@ -268,7 +266,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--resume", action="store_true")
-    parser.add_argument("--from-ten", action="store_true", help="Continue joint 10 until plateau or safety pause")
+    parser.add_argument("--from-ten", action="store_true", help="Continue from joint 10 until learning rate decay or safety pause")
     args = parser.parse_args()
     out = args.output
     if not args.resume:
