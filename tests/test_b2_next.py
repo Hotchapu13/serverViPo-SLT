@@ -84,3 +84,20 @@ class ContinuationTests(unittest.TestCase):
             self.assertEqual((totals["loss"], n, norm), (14., 6, 4.))
             self.assertEqual([c.args[2:] for c in micro.call_args_list], [(3., False), (1.5, False)])
             step.assert_called_once()
+
+    def test_ongoing_reviews_and_plateau(self):
+        from continue_b2 import full_validation, plateau_reason
+        self.assertEqual([i for i in range(6, 11) if full_validation(i, False)], [7, 10])
+        self.assertEqual([i for i in range(11, 23) if full_validation(i, True)], [12, 15, 18, 21])
+        state = dict(review_best=[2.8, 5.7, -2.58], stale=0)
+        scores = dict(original={"BLEU-4": 2.7}, block4={"BLEU-4": 5.6})
+        for i in range(2):
+            self.assertIsNone(plateau_reason(state, scores, 2.6))
+        self.assertIsNone(plateau_reason(state, scores, 2.5))
+        self.assertEqual(state["stale"], 0)
+        scores["block4"]["BLEU-4"] = 5.9
+        self.assertIsNone(plateau_reason(state, scores, 2.6))
+        self.assertEqual(state["stale"], 0)
+        for i in range(2):
+            self.assertIsNone(plateau_reason(state, scores, 2.6))
+        self.assertTrue(plateau_reason(state, scores, 2.6))
